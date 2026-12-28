@@ -1,0 +1,42 @@
+name: Test Azure OIDC Authentication
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  azure-oidc-test:
+    name: Verify Azure OIDC login
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Verify repository immutable IDs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          OWNER_ID=$(gh api "repos/$REPOSITORY" --jq '.owner.id')
+          REPOSITORY_ID=$(gh api "repos/$REPOSITORY" --jq '.id')
+
+          OWNER_NAME=$(echo "$REPOSITORY" | cut -d/ -f1)
+          REPOSITORY_NAME=$(echo "$REPOSITORY" | cut -d/ -f2)
+
+          echo "Organization/user immutable ID: $OWNER_ID"
+          echo "Repository immutable ID: $REPOSITORY_ID"
+          echo "Default workflow subject: repo:${REPOSITORY}:ref:refs/heads/main"
+          echo "Immutable-ID workflow subject candidate:"
+          echo "  repo:${OWNER_NAME}@${OWNER_ID}/${REPOSITORY_NAME}@${REPOSITORY_ID}:ref:refs/heads/main"
+
+      - name: Log in to Azure with OpenID Connect
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify selected Azure account
+        run: az account show --output table
