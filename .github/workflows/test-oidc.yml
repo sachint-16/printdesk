@@ -31,30 +31,6 @@ jobs:
           echo "Immutable-ID workflow subject candidate:"
           echo "  repo:${OWNER_NAME}@${OWNER_ID}/${REPOSITORY_NAME}@${REPOSITORY_ID}:ref:refs/heads/main"
 
-      - name: Preflight Azure tenant and subscription IDs
-        env:
-          TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-        run: |
-          for id_name in TENANT_ID SUBSCRIPTION_ID CLIENT_ID; do
-            id_value="${!id_name}"
-
-            if [[ ! "$id_value" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; then
-              echo "::error::$id_name is missing or not a valid UUID"
-              exit 1
-            fi
-          done
-
-          if ! curl --fail --silent --show-error \
-            "https://login.microsoftonline.com/$TENANT_ID/v2.0/.well-known/openid-configuration" \
-            --output /tmp/azure-tenant-discovery.json; then
-            echo "::error::AZURE_TENANT_ID does not identify an accessible Azure tenant"
-            exit 1
-          fi
-
-          echo "Azure tenant, subscription, and client secrets are present and syntactically valid"
-
       - name: Log in to Azure with OpenID Connect
         uses: azure/login@v2
         with:

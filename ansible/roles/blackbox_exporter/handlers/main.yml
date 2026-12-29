@@ -1,5 +1,0 @@
----
-- name: Restart blackbox-exporter
-  ansible.builtin.systemd:
-    name: blackbox-exporter
-    state: restarted
