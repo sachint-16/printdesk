@@ -1,4 +1,3 @@
-#!/bin/bash
 name: PrintDesk CI/CD
 
 on:
@@ -202,6 +201,7 @@ jobs:
           set -Eeuo pipefail
 
           cat > "${RUNNER_TEMP}/run-printdesk-deploy.sh" <<'REMOTE'
+          #!/bin/bash
           set -Eeuo pipefail
 
           account_name="__ACCOUNT_NAME__"
