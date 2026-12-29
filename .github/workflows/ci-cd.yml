@@ -86,8 +86,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    environment:
-      name: production
+
     env:
       RELEASE_VERSION: 1.0.0
     steps:
