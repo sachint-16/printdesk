@@ -270,7 +270,6 @@ jobs:
             --name "$AZURE_VM_NAME" \
             --command-id RunShellScript \
             --scripts "$(cat "${RUNNER_TEMP}/run-printdesk-deploy.sh")" \
-            --timeout-in-seconds 300 \
             --only-show-errors 2>&1)
           rc=$?
           set -e
