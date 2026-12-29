@@ -1,0 +1,8 @@
+# Local VM inventory may contain machine-specific connection paths.
+inventory/hosts.ini
+
+# Ansible run artifacts and encrypted variables.
+*.retry
+*.vault
+vault.yml
+.ansible/

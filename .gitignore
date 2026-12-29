@@ -1,0 +1,11 @@
+dist/
+*.zip
+*.zip.sha256
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+terraform.tfvars
+terraform.tfvars.json
