@@ -109,7 +109,7 @@ jobs:
           checksum_files=("${RUNNER_TEMP}"/printdesk-release/*.zip.sha256)
           [[ ${#zip_files[@]} -eq 1 ]] || { echo "Expected exactly one ZIP artifact" >&2; exit 1; }
           [[ ${#checksum_files[@]} -eq 1 ]] || { echo "Expected exactly one checksum artifact" >&2; exit 1; }
-          sha256sum -c "${checksum_files[0]}"
+          (cd "${RUNNER_TEMP}/printdesk-release" && sha256sum -c "$(basename "${checksum_files[0]}")")
 
       - name: Preflight Azure deployment variables
         shell: bash
@@ -123,6 +123,12 @@ jobs:
             fi
           done
           [[ $missing -eq 0 ]] || exit 1
+          [[ "$AZURE_STORAGE_ACCOUNT" =~ ^[a-z0-9]{3,24}$ ]] || { echo "::error::AZURE_STORAGE_ACCOUNT is not a valid account name"; exit 1; }
+          [[ "$AZURE_STORAGE_CONTAINER" =~ ^[a-z0-9]([a-z0-9-]{1,61}[a-z0-9])?$ ]] || { echo "::error::AZURE_STORAGE_CONTAINER is not a valid container name"; exit 1; }
+          [[ "$AZURE_VM_MANAGED_IDENTITY_CLIENT_ID" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]] || {
+            echo "::error::AZURE_VM_MANAGED_IDENTITY_CLIENT_ID must be a UUID"
+            exit 1
+          }
         env:
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME }}

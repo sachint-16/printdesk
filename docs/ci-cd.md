@@ -2,13 +2,14 @@
 
 ## Architecture
 
-The complete pipeline is `.github/workflows/ci-cd.yml` and has three jobs:
+The deployment pipeline is `.github/workflows/ci-cd.yml` and has three jobs:
 
 1. `ci-validation` runs Node tests, JavaScript syntax checks, JSON checks, and bounded HTTP smoke tests.
 2. `ci-packaging` creates the Version 1.0.0 ZIP and SHA-256 file from `site/` only, stamps build metadata, and uploads one artifact.
 3. `cd-deployment` runs only after successful CI, only for pushes to `main`, and only while `AZURE_DEPLOY_ENABLED=true`.
 
 Pull requests run CI only. Pull-request jobs have `contents: read`, never authenticate to Azure, and never request `id-token: write`.
+The separate `.github/workflows/validate-azure-access.yml` workflow is manually triggered and accepts execution only from `main`. It validates OIDC, subscription/resource read access, private Blob configuration, Blob upload, VM Run Command, the VM runtime identity's Blob download, and checksum verification. It removes its temporary Blob objects in an `always()` cleanup step and does not deploy the application.
 
 ## Triggers
 
@@ -31,7 +32,7 @@ The workflow does not print token contents or secret values.
 
 Configure these repository variables:
 
-- `AZURE_DEPLOY_ENABLED=false` until Azure permissions are approved
+- `AZURE_DEPLOY_ENABLED=false` while access validation and deployment review are pending
 - `AZURE_RESOURCE_GROUP`
 - `AZURE_VM_NAME`
 - `AZURE_STORAGE_ACCOUNT`
@@ -62,21 +63,21 @@ The VM authenticates to storage with its existing managed identity and `--auth-m
 
 ## Remote Deployment
 
-The VM downloads the exact ZIP/checksum and all deployment scripts. `deploy.sh` validates checksum and archive paths, stages a version directory, validates required files and metadata, switches the `/var/www/printdesk` symlink atomically for subsequent releases, verifies loopback endpoints, and restores the previous release on post-switch failure.
+The VM downloads the exact ZIP/checksum and all deployment scripts. `deploy.sh` validates the checksum, rejects unsafe archives and any contents other than the six application files, stages a version directory, validates exact version/commit metadata, switches the `/var/www/printdesk` symlink atomically for subsequent releases, verifies loopback endpoints and response metadata, and restores the previous release on post-switch failure.
 
 The Azure Run Command output is inspected for an explicit remote success marker and remote exit status. An Azure API success alone is not considered deployment success.
 
-## Current Azure Blocker
+## Azure Access Readiness
 
-The Azure tenant and subscription permissions are still pending. No Azure deployment command is run because `AZURE_DEPLOY_ENABLED` must be false or unset until approval.
+Azure permissions have been provided for this project, but local inspection cannot confirm the live repository configuration or current role assignments. Run the separate access-validation workflow manually from `main` only after reviewing its configured secrets and variables. Keep `AZURE_DEPLOY_ENABLED` false or unset while performing that validation.
 
-Required future RBAC generally includes:
+The access-validation workflow checks the required existing access:
 
 - Ability for the GitHub identity to run data-plane Blob uploads in the private account.
 - Ability for that identity to execute VM Run Commands.
 - Ability for the VM identity to download Blob data for its private container.
 
-Trainer policy determines the exact role definitions and scopes.
+The deployment identity should have only resource read access, Storage Blob Data Contributor on the target container, and VM Run Command permission. The VM's existing runtime identity should have Storage Blob Data Reader on the target container. Do not create identities or assign roles as part of local validation.
 
 ## Enable Deployment Later
 

@@ -27,7 +27,7 @@ done
 [[ -f "$ZIP_PATH" ]] || { echo "ZIP artifact not found: $ZIP_PATH" >&2; exit 66; }
 [[ -f "$CHECKSUM_PATH" ]] || { echo "Checksum file not found: $CHECKSUM_PATH" >&2; exit 66; }
 [[ "$RELEASE_VERSION" =~ ^1\.[0-9]+\.[0-9]+$ ]] || { echo "Unsupported release version: $RELEASE_VERSION" >&2; exit 65; }
-[[ "$COMMIT_SHA" =~ ^[0-9a-fA-F]{7,40}$ ]] || { echo "Invalid commit SHA" >&2; exit 65; }
+[[ "$COMMIT_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "Commit SHA must contain 40 hexadecimal characters" >&2; exit 65; }
 [[ "$BUILD_ID" =~ ^[0-9A-Za-z._-]+$ ]] || { echo "Invalid build ID" >&2; exit 65; }
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -58,10 +58,26 @@ ACTUAL_CHECKSUM=$(sha256sum "$ZIP_PATH" | awk '{print $1}')
 [[ -n "$EXPECTED_CHECKSUM" && "$EXPECTED_CHECKSUM" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Invalid checksum file" >&2; exit 65; }
 [[ "$ACTUAL_CHECKSUM" == "${EXPECTED_CHECKSUM,,}" ]] || { echo "SHA-256 checksum mismatch" >&2; exit 65; }
 
-if unzip -Z1 "$ZIP_PATH" | grep -E '(^/|(^|/)\.\.(/|$)|(^|/)[^/]*[<>:"\\|?*])' >/dev/null; then
-  echo "Unsafe ZIP archive path detected" >&2
-  exit 65
-fi
+python3 - "$ZIP_PATH" <<'PY'
+import stat
+import sys
+import zipfile
+
+expected = {"index.html", "styles.css", "logic.js", "app.js", "health.json", "version.json"}
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    entries = archive.infolist()
+    names = [entry.filename for entry in entries]
+    if len(names) != len(set(names)) or set(names) != expected:
+        raise SystemExit("ZIP must contain exactly the six expected site files")
+    for entry in entries:
+        mode = entry.external_attr >> 16
+        if entry.is_dir() or (mode and not stat.S_ISREG(mode)):
+            raise SystemExit("ZIP contains a non-regular file")
+        if entry.filename.startswith(("/", "\\")) or "\\" in entry.filename:
+            raise SystemExit("Unsafe ZIP archive path detected")
+        if any(part in {"", ".", ".."} for part in entry.filename.split("/")):
+            raise SystemExit("Unsafe ZIP archive path detected")
+PY
 unzip -q "$ZIP_PATH" -d "$TMP_DIR"
 
 bash "$SCRIPT_DIR/verify-release.sh" --directory "$TMP_DIR" --release-version "$RELEASE_VERSION" --commit-sha "$COMMIT_SHA"
@@ -90,13 +106,26 @@ fi
 mv -Tf "$SWITCH_LINK" "$DOCUMENT_ROOT"
 
 SWITCH_STATUS=succeeded
+ROLLBACK_STATUS=not-required
+ROLLBACK_REASON=none
 LIVE_BASE_URL=${PRINTDESK_LIVE_BASE_URL:-http://127.0.0.1}
-if ! bash "$SCRIPT_DIR/verify-release.sh" --live --base-url "$LIVE_BASE_URL"; then
-  SWITCH_STATUS=failed-and-restored
+if ! bash "$SCRIPT_DIR/verify-release.sh" --live --base-url "$LIVE_BASE_URL" \
+  --release-version "$RELEASE_VERSION" --commit-sha "$COMMIT_SHA"; then
+  SWITCH_STATUS=failed
+  ROLLBACK_STATUS=failed
+  ROLLBACK_REASON=post-switch-verification-failed
   if [[ -n "$PREVIOUS_RELEASE" ]]; then
     RESTORE_LINK="$BASE_DIR/.printdesk-restore.next"
     ln -s "$PREVIOUS_RELEASE" "$RESTORE_LINK"
     mv -Tf "$RESTORE_LINK" "$DOCUMENT_ROOT"
+    if bash "$SCRIPT_DIR/verify-release.sh" --live --base-url "$LIVE_BASE_URL"; then
+      ROLLBACK_STATUS=restored-and-verified
+    else
+      ROLLBACK_REASON=previous-release-verification-failed
+    fi
+  else
+    rm -f "$DOCUMENT_ROOT"
+    ROLLBACK_STATUS=removed-unverified-first-release
   fi
 fi
 
@@ -111,7 +140,8 @@ COMPLETED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
   echo "previous_release=$PREVIOUS_RELEASE"
   echo "current_release=$NEW_RELEASE_DIR"
   echo "status=$SWITCH_STATUS"
-  echo "rollback=$([[ "$SWITCH_STATUS" == succeeded ]] && echo not-required || echo restored)"
+  echo "rollback_status=$ROLLBACK_STATUS"
+  echo "rollback_reason=$ROLLBACK_REASON"
 } >> "$DEPLOY_LOG"
 
 [[ "$SWITCH_STATUS" == succeeded ]] || exit 1

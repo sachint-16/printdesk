@@ -34,5 +34,9 @@ Do not open index.html via file://.
 - tests/: Node built-in test runner tests; not published to web root.
 - README.md: local execution procedure.
 
-Terraform, GitHub Actions workflow and deployment scripts are student assignment
-tasks, intentionally not supplied. Follow the separate brief for V1 and V2.
+The repository also includes Terraform and Ansible configuration, GitHub Actions
+workflows, and guarded deployment scripts. Application unit tests are run with
+`node --test tests/logic.test.js`; `scripts/ci/validate.sh` combines those tests
+with syntax, JSON, and local HTTP smoke checks. Deployment behavior is exercised
+separately by `bash scripts/tests/test-deployment.sh`, which uses temporary
+directories and a loopback HTTP fixture rather than Azure or the live VM.

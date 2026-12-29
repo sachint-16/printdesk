@@ -35,7 +35,7 @@ Nginx remains rooted at `/var/www/printdesk`; activating a release replaces the 
 
 ## Deployment Metadata
 
-Each attempt records:
+Each deployment that reaches the live verification stage records:
 
 - UTC start/completion timestamps
 - Build/run ID
@@ -46,6 +46,9 @@ Each attempt records:
 - Current release
 - Status
 - Rollback result
+- Rollback reason
+
+Attempts rejected before release staging or switching (for example, an invalid checksum or unsafe archive) exit without a deployment-log entry; use the workflow output for those failures.
 
 ## Rollback
 
