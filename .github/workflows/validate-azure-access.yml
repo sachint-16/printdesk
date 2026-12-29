@@ -1,0 +1,253 @@
+name: Validate PrintDesk Azure access
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: printdesk-azure-access-validation
+  cancel-in-progress: false
+
+jobs:
+  validate-azure-access:
+    name: Validate Azure access without deploying
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate required Azure configuration
+        id: config
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME }}
+          AZURE_STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT }}
+          AZURE_STORAGE_CONTAINER: ${{ vars.AZURE_STORAGE_CONTAINER }}
+          AZURE_VM_MANAGED_IDENTITY_CLIENT_ID: ${{ vars.AZURE_VM_MANAGED_IDENTITY_CLIENT_ID }}
+        run: |
+          set -Eeuo pipefail
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_VM_NAME AZURE_STORAGE_ACCOUNT AZURE_STORAGE_CONTAINER AZURE_VM_MANAGED_IDENTITY_CLIENT_ID; do
+            [[ -n "${!name:-}" ]] || { echo "::error::$name is not configured"; exit 1; }
+          done
+          [[ "$AZURE_CLIENT_ID" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]] || { echo "::error::AZURE_CLIENT_ID must be a UUID"; exit 1; }
+          [[ "$AZURE_TENANT_ID" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]] || { echo "::error::AZURE_TENANT_ID must be a UUID"; exit 1; }
+          [[ "$AZURE_SUBSCRIPTION_ID" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]] || { echo "::error::AZURE_SUBSCRIPTION_ID must be a UUID"; exit 1; }
+          [[ "$AZURE_VM_MANAGED_IDENTITY_CLIENT_ID" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]] || { echo "::error::AZURE_VM_MANAGED_IDENTITY_CLIENT_ID must be a UUID"; exit 1; }
+          [[ "$AZURE_STORAGE_ACCOUNT" =~ ^[a-z0-9]{3,24}$ ]] || { echo "::error::AZURE_STORAGE_ACCOUNT is not a valid account name"; exit 1; }
+          [[ "$AZURE_STORAGE_CONTAINER" =~ ^[a-z0-9]([a-z0-9-]{1,61}[a-z0-9])?$ ]] || { echo "::error::AZURE_STORAGE_CONTAINER is not a valid container name"; exit 1; }
+
+          validation_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          blob_prefix="validation/printdesk/${validation_id}"
+          printf 'validation-id=%s\n' "$validation_id" >> "$GITHUB_OUTPUT"
+          printf 'blob-prefix=%s\n' "$blob_prefix" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to Azure with GitHub OIDC
+        id: azure_login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify subscription, resource group, VM, and private storage
+        shell: bash
+        env:
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME }}
+          AZURE_STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT }}
+          AZURE_STORAGE_CONTAINER: ${{ vars.AZURE_STORAGE_CONTAINER }}
+        run: |
+          set -Eeuo pipefail
+          selected_subscription=$(az account show --query id --output tsv)
+          [[ "${selected_subscription,,}" == "${AZURE_SUBSCRIPTION_ID,,}" ]] || {
+            echo "::error::Azure CLI selected a different subscription"
+            exit 1
+          }
+          az group show --name "$AZURE_RESOURCE_GROUP" --output none
+          az vm show --resource-group "$AZURE_RESOURCE_GROUP" --name "$AZURE_VM_NAME" --output none
+
+          allow_public_access=$(az storage account show \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_STORAGE_ACCOUNT" \
+            --query allowBlobPublicAccess \
+            --output tsv)
+          [[ "$allow_public_access" == "false" ]] || {
+            echo "::error::Storage account does not explicitly disable public Blob access"
+            exit 1
+          }
+          container_public_access=$(az storage container show \
+            --account-name "$AZURE_STORAGE_ACCOUNT" \
+            --name "$AZURE_STORAGE_CONTAINER" \
+            --auth-mode login \
+            --query properties.publicAccess \
+            --output tsv)
+          [[ -z "$container_public_access" ]] || {
+            echo "::error::Blob container allows anonymous public access"
+            exit 1
+          }
+
+      - name: Prepare temporary validation payload
+        id: payload
+        shell: bash
+        env:
+          VALIDATION_ID: ${{ steps.config.outputs.validation-id }}
+        run: |
+          set -Eeuo pipefail
+          payload="$RUNNER_TEMP/payload-$VALIDATION_ID.txt"
+          checksum="$payload.sha256"
+          printf 'PrintDesk Azure identity validation %s\n' "$VALIDATION_ID" > "$payload"
+          (cd "$RUNNER_TEMP" && sha256sum "$(basename "$payload")" > "$checksum")
+          printf 'payload=%s\n' "$payload" >> "$GITHUB_OUTPUT"
+          printf 'checksum=%s\n' "$checksum" >> "$GITHUB_OUTPUT"
+
+      - name: Upload temporary payload with GitHub deployment identity
+        id: upload_blob
+        shell: bash
+        env:
+          AZURE_STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT }}
+          AZURE_STORAGE_CONTAINER: ${{ vars.AZURE_STORAGE_CONTAINER }}
+          VALIDATION_ID: ${{ steps.config.outputs.validation-id }}
+          BLOB_PREFIX: ${{ steps.config.outputs.blob-prefix }}
+          PAYLOAD: ${{ steps.payload.outputs.payload }}
+          CHECKSUM: ${{ steps.payload.outputs.checksum }}
+        run: |
+          set -Eeuo pipefail
+          az storage blob upload \
+            --account-name "$AZURE_STORAGE_ACCOUNT" \
+            --container-name "$AZURE_STORAGE_CONTAINER" \
+            --name "$BLOB_PREFIX/payload-$VALIDATION_ID.txt" \
+            --file "$PAYLOAD" \
+            --auth-mode login \
+            --overwrite \
+            --only-show-errors
+          az storage blob upload \
+            --account-name "$AZURE_STORAGE_ACCOUNT" \
+            --container-name "$AZURE_STORAGE_CONTAINER" \
+            --name "$BLOB_PREFIX/payload-$VALIDATION_ID.txt.sha256" \
+            --file "$CHECKSUM" \
+            --auth-mode login \
+            --overwrite \
+            --only-show-errors
+
+      - name: Verify VM Run Command and runtime managed identity download
+        shell: bash
+        env:
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME }}
+          AZURE_STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT }}
+          AZURE_STORAGE_CONTAINER: ${{ vars.AZURE_STORAGE_CONTAINER }}
+          AZURE_VM_MANAGED_IDENTITY_CLIENT_ID: ${{ vars.AZURE_VM_MANAGED_IDENTITY_CLIENT_ID }}
+          VALIDATION_ID: ${{ steps.config.outputs.validation-id }}
+          BLOB_PREFIX: ${{ steps.config.outputs.blob-prefix }}
+        run: |
+          set -Eeuo pipefail
+          remote_script="$RUNNER_TEMP/printdesk-vm-access-check.sh"
+          cat > "$remote_script" <<'REMOTE'
+          set -Eeuo pipefail
+          account_name="__ACCOUNT_NAME__"
+          container_name="__CONTAINER_NAME__"
+          managed_identity_client_id="__MANAGED_IDENTITY_CLIENT_ID__"
+          payload_filename="payload-__VALIDATION_ID__.txt"
+          payload_blob="__BLOB_PREFIX__/${payload_filename}"
+          checksum_blob="${payload_blob}.sha256"
+          work_dir=$(mktemp -d)
+          trap 'rm -rf "$work_dir"' EXIT
+
+          az login --identity --username "$managed_identity_client_id" --allow-no-subscriptions >/dev/null
+          az storage blob download \
+            --account-name "$account_name" \
+            --container-name "$container_name" \
+            --name "$payload_blob" \
+            --file "$work_dir/$payload_filename" \
+            --auth-mode login \
+            --overwrite \
+            --only-show-errors
+          az storage blob download \
+            --account-name "$account_name" \
+            --container-name "$container_name" \
+            --name "$checksum_blob" \
+            --file "$work_dir/$payload_filename.sha256" \
+            --auth-mode login \
+            --overwrite \
+            --only-show-errors
+          (cd "$work_dir" && sha256sum --check "$payload_filename.sha256")
+          grep -Fq "PrintDesk Azure identity validation __VALIDATION_ID__" "$work_dir/$payload_filename"
+          echo PRINTDESK_AZURE_ACCESS_VALIDATION_VM_OK
+          REMOTE
+
+          sed -i \
+            -e "s|__ACCOUNT_NAME__|${AZURE_STORAGE_ACCOUNT}|g" \
+            -e "s|__CONTAINER_NAME__|${AZURE_STORAGE_CONTAINER}|g" \
+            -e "s|__MANAGED_IDENTITY_CLIENT_ID__|${AZURE_VM_MANAGED_IDENTITY_CLIENT_ID}|g" \
+            -e "s|__BLOB_PREFIX__|${BLOB_PREFIX}|g" \
+            -e "s|__VALIDATION_ID__|${VALIDATION_ID}|g" \
+            "$remote_script"
+
+          set +e
+          result=$(az vm run-command invoke \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_VM_NAME" \
+            --command-id RunShellScript \
+            --scripts "$(cat "$remote_script")" \
+            --timeout-in-seconds 300 \
+            --only-show-errors 2>&1)
+          rc=$?
+          set -e
+          echo "$result"
+          [[ $rc -eq 0 ]] || exit "$rc"
+          grep -Fq 'PRINTDESK_AZURE_ACCESS_VALIDATION_VM_OK' <<<"$result" || {
+            echo "::error::VM did not report successful identity download and checksum validation"
+            exit 1
+          }
+
+      - name: Delete temporary Blob validation files
+        if: always() && steps.azure_login.outcome == 'success' && steps.config.outcome == 'success' && steps.upload_blob.outcome != 'skipped'
+        shell: bash
+        env:
+          AZURE_STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT }}
+          AZURE_STORAGE_CONTAINER: ${{ vars.AZURE_STORAGE_CONTAINER }}
+          VALIDATION_ID: ${{ steps.config.outputs.validation-id }}
+          BLOB_PREFIX: ${{ steps.config.outputs.blob-prefix }}
+        run: |
+          set -Eeuo pipefail
+          for blob in \
+            "$BLOB_PREFIX/payload-$VALIDATION_ID.txt" \
+            "$BLOB_PREFIX/payload-$VALIDATION_ID.txt.sha256"; do
+            exists=$(az storage blob exists \
+              --account-name "$AZURE_STORAGE_ACCOUNT" \
+              --container-name "$AZURE_STORAGE_CONTAINER" \
+              --name "$blob" \
+              --auth-mode login \
+              --query exists \
+              --output tsv)
+            if [[ "$exists" == "true" ]]; then
+              az storage blob delete \
+                --account-name "$AZURE_STORAGE_ACCOUNT" \
+                --container-name "$AZURE_STORAGE_CONTAINER" \
+                --name "$blob" \
+                --auth-mode login \
+                --only-show-errors
+            fi
+          done
+
+      - name: Delete local validation files
+        if: always() && steps.payload.outcome != 'skipped'
+        shell: bash
+        env:
+          PAYLOAD: ${{ steps.payload.outputs.payload }}
+          CHECKSUM: ${{ steps.payload.outputs.checksum }}
+        run: |
+          for path in "$PAYLOAD" "$CHECKSUM" "$RUNNER_TEMP/printdesk-vm-access-check.sh"; do
+            [[ -z "$path" ]] || rm -f -- "$path"
+          done

@@ -1,0 +1,157 @@
+---
+- name: Configure the existing PrintDesk Azure VM
+  hosts: printdesk
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../group_vars/all.yml
+  environment: "{{ proxy_environment | default({}) }}"
+
+  roles:
+    - common
+    - azure_cli
+    - nginx
+    - node_exporter
+    - blackbox_exporter
+    - prometheus
+    - grafana
+
+  post_tasks:
+    - name: Validate Nginx configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Reload Nginx before post-deployment checks
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+
+    - name: Verify required systemd services are active
+      ansible.builtin.command: "systemctl is-active {{ item }}"
+      loop:
+        - nginx
+        - node-exporter
+        - blackbox-exporter
+        - prometheus
+        - grafana-server
+      register: printdesk_service_checks
+      changed_when: false
+
+    - name: Assert all required services are active
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+          - item.stdout == 'active'
+        fail_msg: "Service {{ item.item }} is not active."
+      loop: "{{ printdesk_service_checks.results }}"
+
+    - name: Verify Azure CLI is installed without logging in
+      ansible.builtin.command: az version --output json
+      register: azure_cli_version
+      changed_when: false
+
+    - name: Verify the PrintDesk Nginx health endpoint with curl
+      ansible.builtin.command: "curl --fail --silent --show-error http://127.0.0.1{{ printdesk_health_path }}"
+      register: printdesk_http_health
+      changed_when: false
+
+    - name: Assert the PrintDesk health endpoint response
+      ansible.builtin.assert:
+        that:
+          - printdesk_http_health.stdout == 'ok'
+
+    - name: Wait for Prometheus to become ready
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9090/-/ready
+        status_code: 200
+      register: prometheus_ready
+      retries: 20
+      delay: 3
+      until: prometheus_ready.status == 200
+
+    - name: Verify Prometheus scrapes Node Exporter
+      ansible.builtin.uri:
+        url: 'http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D%22node-exporter%22%7D'
+        return_content: true
+        status_code: 200
+      register: node_exporter_scrape
+      retries: 30
+      delay: 3
+      until: >-
+        node_exporter_scrape.json.data.result | length == 1 and
+        node_exporter_scrape.json.data.result[0].value[1] == '1'
+
+    - name: Verify Prometheus scrapes Blackbox Exporter
+      ansible.builtin.uri:
+        url: 'http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D%22blackbox-exporter%22%7D'
+        return_content: true
+        status_code: 200
+      register: blackbox_exporter_scrape
+      retries: 30
+      delay: 3
+      until: >-
+        blackbox_exporter_scrape.json.data.result | length == 1 and
+        blackbox_exporter_scrape.json.data.result[0].value[1] == '1'
+
+    - name: Verify Blackbox Exporter successfully probes PrintDesk
+      ansible.builtin.uri:
+        url: 'http://127.0.0.1:9090/api/v1/query?query=probe_success%7Bjob%3D%22printdesk-blackbox%22%7D'
+        return_content: true
+        status_code: 200
+      register: printdesk_probe
+      retries: 30
+      delay: 3
+      until: >-
+        printdesk_probe.json.data.result | length == 1 and
+        printdesk_probe.json.data.result[0].value[1] == '1'
+
+    - name: Verify Grafana health endpoint
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/health
+        status_code: 200
+
+    - name: Check Grafana Prometheus data source provisioning file
+      ansible.builtin.stat:
+        path: /etc/grafana/provisioning/datasources/prometheus.yml
+      register: grafana_datasource_file
+
+    - name: Assert Grafana data source provisioning exists
+      ansible.builtin.assert:
+        that:
+          - grafana_datasource_file.stat.exists
+          - grafana_datasource_file.stat.isreg
+
+    - name: Verify Grafana Prometheus data source URL is provisioned
+      ansible.builtin.command:
+        argv:
+          - grep
+          - --fixed-strings
+          - --quiet
+          - "url: http://127.0.0.1:9090"
+          - /etc/grafana/provisioning/datasources/prometheus.yml
+      register: grafana_datasource_url
+      changed_when: false
+
+    - name: Assert Grafana uses the local Prometheus data source
+      ansible.builtin.assert:
+        that:
+          - grafana_datasource_url.rc == 0
+
+    - name: Inspect required listening sockets
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        ss -lntH |
+        awk '$4 ~ /:(80|3000|9090|9100|9115)$/ { print $4 }' |
+        sort
+      args:
+        executable: /bin/bash
+      register: printdesk_listeners
+      changed_when: false
+
+    - name: Assert all required services listen only on loopback
+      ansible.builtin.assert:
+        that:
+          - (printdesk_listeners.stdout_lines | sort) == (printdesk_expected_listeners | sort)
+        fail_msg: >-
+          Expected exactly {{ printdesk_expected_listeners | join(', ') }};
+          found {{ printdesk_listeners.stdout_lines | join(', ') }}.
