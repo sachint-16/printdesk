@@ -1,0 +1,89 @@
+---
+- name: Ensure APT keyring directory exists for Grafana
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download Grafana repository signing key
+  ansible.builtin.get_url:
+    url: https://apt.grafana.com/gpg-full.key
+    dest: /etc/apt/keyrings/grafana.asc
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure the official Grafana stable APT repository
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main"
+    filename: grafana
+    state: present
+    update_cache: true
+
+- name: Install Grafana OSS
+  ansible.builtin.apt:
+    name: grafana
+    state: present
+    update_cache: true
+
+- name: Bind Grafana to loopback only
+  ansible.builtin.lineinfile:
+    path: /etc/grafana/grafana.ini
+    regexp: "^;?{{ item.option }}\\s*="
+    line: "{{ item.option }} = {{ item.value }}"
+    insertafter: '^\\[server\\]'
+    owner: root
+    group: grafana
+    mode: "0640"
+  loop:
+    - { option: http_addr, value: "{{ grafana_listen_address }}" }
+    - { option: http_port, value: "{{ grafana_listen_port }}" }
+  notify: Restart grafana-server
+
+- name: Create Grafana provisioning and dashboard directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: grafana
+    mode: "0750"
+  loop:
+    - /etc/grafana/provisioning/datasources
+    - /etc/grafana/provisioning/dashboards
+    - /var/lib/grafana/dashboards
+
+- name: Provision Prometheus as the default Grafana data source
+  ansible.builtin.template:
+    src: provisioning/datasources/prometheus.yml
+    dest: /etc/grafana/provisioning/datasources/prometheus.yml
+    owner: root
+    group: grafana
+    mode: "0640"
+  notify: Restart grafana-server
+
+- name: Configure a file-based Grafana dashboard provider
+  ansible.builtin.copy:
+    dest: /etc/grafana/provisioning/dashboards/printdesk.yml
+    owner: root
+    group: grafana
+    mode: "0640"
+    content: |
+      apiVersion: 1
+      providers:
+        - name: PrintDesk
+          orgId: 1
+          folder: PrintDesk
+          type: file
+          disableDeletion: true
+          editable: true
+          options:
+            path: /var/lib/grafana/dashboards
+  notify: Restart grafana-server
+
+- name: Enable and start Grafana server
+  ansible.builtin.systemd:
+    name: grafana-server
+    enabled: true
+    state: started

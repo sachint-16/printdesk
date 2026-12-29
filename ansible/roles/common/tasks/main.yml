@@ -1,0 +1,39 @@
+---
+- name: Update the Ubuntu package index
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install common utilities and Ansible prerequisites
+  ansible.builtin.apt:
+    name:
+      - apt-transport-https
+      - ca-certificates
+      - curl
+      - gnupg
+      - lsb-release
+      - python3
+      - python3-apt
+      - tar
+      - unzip
+      - wget
+    state: present
+
+- name: Verify Python 3 is available to Ansible
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.python.version.major | int == 3
+    fail_msg: Ansible must connect using Python 3 on the managed VM.
+
+- name: Create PrintDesk and monitoring configuration directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /etc/printdesk, owner: root, group: root, mode: '0755' }
+    - { path: /var/www/printdesk, owner: root, group: www-data, mode: '0755' }
+    - { path: /var/lib/prometheus, owner: root, group: root, mode: '0750' }
+    - { path: /var/lib/blackbox_exporter, owner: root, group: root, mode: '0750' }

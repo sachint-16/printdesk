@@ -1,0 +1,85 @@
+---
+- name: Create the dedicated Blackbox Exporter system user
+  ansible.builtin.user:
+    name: blackbox_exporter
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    state: present
+
+- name: Create Blackbox Exporter configuration directory
+  ansible.builtin.file:
+    path: /etc/blackbox_exporter
+    state: directory
+    owner: root
+    group: blackbox_exporter
+    mode: "0750"
+
+- name: Download checksum-verified Blackbox Exporter archive
+  ansible.builtin.get_url:
+    url: "{{ blackbox_exporter_download_url }}"
+    dest: "/tmp/{{ blackbox_exporter_archive_name }}.tar.gz"
+    checksum: "sha256:{{ blackbox_exporter_archive_sha256 }}"
+    mode: "0644"
+
+- name: Extract Blackbox Exporter release
+  ansible.builtin.unarchive:
+    src: "/tmp/{{ blackbox_exporter_archive_name }}.tar.gz"
+    dest: /opt
+    remote_src: true
+    creates: "/opt/{{ blackbox_exporter_archive_name }}/blackbox_exporter"
+
+- name: Install Blackbox Exporter binary
+  ansible.builtin.copy:
+    src: "/opt/{{ blackbox_exporter_archive_name }}/blackbox_exporter"
+    dest: /usr/local/bin/blackbox_exporter
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart blackbox-exporter
+
+- name: Configure HTTP and HTTPS probe modules
+  ansible.builtin.template:
+    src: blackbox.yml.j2
+    dest: /etc/blackbox_exporter/blackbox.yml
+    owner: root
+    group: blackbox_exporter
+    mode: "0640"
+  notify: Restart blackbox-exporter
+
+- name: Install Blackbox Exporter systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/blackbox-exporter.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Prometheus Blackbox Exporter
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      User=blackbox_exporter
+      Group=blackbox_exporter
+      Type=simple
+      ExecStart=/usr/local/bin/blackbox_exporter --config.file=/etc/blackbox_exporter/blackbox.yml --web.listen-address={{ blackbox_exporter_listen_address }}
+      Restart=on-failure
+      NoNewPrivileges=true
+      ProtectSystem=strict
+      ProtectHome=true
+      PrivateTmp=true
+      ProtectKernelTunables=true
+      ProtectKernelModules=true
+      ProtectControlGroups=true
+
+      [Install]
+      WantedBy=multi-user.target
+
+- name: Enable and start Blackbox Exporter
+  ansible.builtin.systemd:
+    name: blackbox-exporter
+    enabled: true
+    state: started
+    daemon_reload: true

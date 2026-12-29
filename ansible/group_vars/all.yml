@@ -1,0 +1,39 @@
+---
+ansible_become: true
+ansible_become_method: sudo
+
+printdesk_document_root: /var/www/printdesk
+printdesk_health_path: /health
+
+prometheus_version: 3.17.0
+prometheus_archive_name: "prometheus-{{ prometheus_version }}.linux-amd64"
+prometheus_archive_sha256: 9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
+prometheus_download_url: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/{{ prometheus_archive_name }}.tar.gz"
+
+node_exporter_version: 1.13.1
+node_exporter_archive_name: "node_exporter-{{ node_exporter_version }}.linux-amd64"
+node_exporter_archive_sha256: 5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477
+node_exporter_download_url: "https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/{{ node_exporter_archive_name }}.tar.gz"
+
+blackbox_exporter_version: 0.30.0
+blackbox_exporter_archive_name: "blackbox_exporter-{{ blackbox_exporter_version }}.linux-amd64"
+blackbox_exporter_archive_sha256: 91a606bba48670aa51ec451180758c9ceaf64beacfc4fc7b717b74a25338845c
+blackbox_exporter_download_url: "https://github.com/prometheus/blackbox_exporter/releases/download/v{{ blackbox_exporter_version }}/{{ blackbox_exporter_archive_name }}.tar.gz"
+
+prometheus_listen_address: 127.0.0.1:9090
+node_exporter_listen_address: 127.0.0.1:9100
+blackbox_exporter_listen_address: 127.0.0.1:9115
+grafana_listen_address: 127.0.0.1
+grafana_listen_port: 3000
+
+prometheus_data_directory: /var/lib/prometheus
+blackbox_data_directory: /var/lib/blackbox_exporter
+printdesk_expected_listeners:
+  - 127.0.0.1:80
+  - 127.0.0.1:3000
+  - 127.0.0.1:9090
+  - 127.0.0.1:9100
+  - 127.0.0.1:9115
+
+# Set only when the trainer provides an approved outbound proxy.
+proxy_environment: {}
