@@ -203,6 +203,8 @@ jobs:
           cat > "${RUNNER_TEMP}/run-printdesk-deploy.sh" <<'REMOTE'
           #!/bin/bash
           set -Eeuo pipefail
+          stage=initialization
+          trap 'rc=$?; echo "PRINTDESK_DEPLOYMENT_STATUS=failed stage=$stage line=$LINENO rc=$rc" >&2; exit "$rc"' ERR
 
           account_name="__ACCOUNT_NAME__"
           container_name="__CONTAINER_NAME__"
@@ -215,35 +217,53 @@ jobs:
 
           mkdir -p "$work_dir/scripts"
 
-          az login --identity --client-id "$managed_identity_client_id" --allow-no-subscriptions >/dev/null
+          stage=identity-login
+          echo "[INFO] Authenticating VM identity"
+          az login --identity --client-id "$managed_identity_client_id" --allow-no-subscriptions --output none --only-show-errors
 
+          stage=script-download
+          echo "[INFO] Downloading deployment scripts"
           az storage blob download-batch \
             --account-name "$account_name" \
             --destination "$work_dir/scripts" \
             --source "$container_name" \
             --auth-mode login \
-            --pattern "deployment-scripts/*"
+            --pattern "deployment-scripts/*" \
+            --output none --only-show-errors
 
+          stage=zip-download
+          echo "[INFO] Downloading release ZIP"
+          zip_path="$work_dir/${release_blob##*/}"
+          checksum_path="$work_dir/${checksum_blob##*/}"
           az storage blob download \
             --account-name "$account_name" \
             --container-name "$container_name" \
             --name "$release_blob" \
-            --file "$work_dir/release.zip" \
-            --auth-mode login
+            --file "$zip_path" \
+            --auth-mode login --output none --only-show-errors
 
+          stage=checksum-download
+          echo "[INFO] Downloading checksum"
           az storage blob download \
             --account-name "$account_name" \
             --container-name "$container_name" \
             --name "$checksum_blob" \
-            --file "$work_dir/release.zip.sha256" \
-            --auth-mode login
+            --file "$checksum_path" \
+            --auth-mode login --output none --only-show-errors
 
-          chmod 0755 "$work_dir"/scripts/*.sh
+          stage=script-check
+          script_dir="$work_dir/scripts/deployment-scripts"
+          for script in deploy.sh rollback.sh verify-release.sh; do
+            [[ -f "$script_dir/$script" ]] || { echo "Missing deployment script: $script" >&2; exit 1; }
+            chmod 0755 "$script_dir/$script"
+          done
+          stage=deployment
+          echo "[INFO] Starting deployment"
 
           rc=0
-          bash "$work_dir/scripts/deployment-scripts/deploy.sh" \
-            --zip "$work_dir/release.zip" \
-            --checksum "$work_dir/release.zip.sha256" \
+          bash "$script_dir/deploy.sh" \
+            --zip "$zip_path" \
+            --checksum "$checksum_path" \
             --document-root /var/www/printdesk \
             --release-version "1.0.0" \
             --commit-sha "__COMMIT_SHA__" \
@@ -279,7 +299,7 @@ jobs:
 
           echo "$result"
           [[ $rc -eq 0 ]] || exit "$rc"
-          grep -Fq "PRINTDESK_DEPLOYMENT_STATUS=succeeded" <<<"$result" || {
+          jq -e '[.value[].message | split("\n")[]] | any(. == "PRINTDESK_DEPLOYMENT_STATUS=succeeded")' <<<"$result" >/dev/null || {
             echo "Remote deployment did not report success" >&2
             exit 1
           }
