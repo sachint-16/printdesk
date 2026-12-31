@@ -213,6 +213,8 @@ jobs:
           work_dir=$(mktemp -d)
           trap 'rm -rf "$work_dir"' EXIT
 
+          mkdir -p "$work_dir/scripts"
+
           az login --identity --client-id "$managed_identity_client_id" --allow-no-subscriptions >/dev/null
 
           az storage blob download-batch \
