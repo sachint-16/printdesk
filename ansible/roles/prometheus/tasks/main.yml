@@ -16,6 +16,7 @@
     mode: "{{ item.mode }}"
   loop:
     - { path: /etc/prometheus, mode: '0750' }
+    - { path: /etc/prometheus/rules, mode: '0750' }
     - { path: "{{ prometheus_data_directory }}", mode: '0750' }
 
 - name: Download checksum-verified Prometheus archive
@@ -42,14 +43,49 @@
     mode: "0755"
   notify: Restart prometheus
 
-- name: Install Prometheus configuration
+- name: Install Prometheus configuration validator
+  ansible.builtin.copy:
+    src: "/opt/{{ prometheus_archive_name }}/promtool"
+    dest: /usr/local/bin/promtool
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install validated PrintDesk alert rules
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../monitoring/alerts/printdesk-alerts.yml"
+    dest: /etc/prometheus/rules/printdesk-alerts.yml
+    owner: prometheus
+    group: prometheus
+    mode: "0640"
+    backup: true
+    validate: "/usr/local/bin/promtool check rules %s"
+  notify: Restart prometheus
+
+- name: Install validated Prometheus configuration
   ansible.builtin.template:
     src: prometheus.yml.j2
     dest: /etc/prometheus/prometheus.yml
     owner: prometheus
     group: prometheus
     mode: "0640"
+    backup: true
+    validate: "/usr/local/bin/promtool check config %s"
   notify: Restart prometheus
+
+- name: Validate complete configuration as Prometheus user
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/runuser
+      - -u
+      - prometheus
+      - --
+      - /usr/local/bin/promtool
+      - check
+      - config
+      - /etc/prometheus/prometheus.yml
+  changed_when: false
 
 - name: Install Prometheus systemd unit
   ansible.builtin.copy:
@@ -80,6 +116,7 @@
 
       [Install]
       WantedBy=multi-user.target
+  notify: Restart prometheus
 
 - name: Enable and start Prometheus
   ansible.builtin.systemd:

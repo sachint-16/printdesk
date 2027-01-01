@@ -1,0 +1,67 @@
+groups:
+  - name: printdesk-application-alerts
+    interval: 15s
+
+    rules:
+      - alert: PrintDeskApplicationDown
+        expr: |
+          probe_success{
+            job="printdesk-blackbox",
+            endpoint="application"
+          } == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: printdesk
+          category: availability
+        annotations:
+          summary: "PrintDesk application is unavailable"
+          description: >-
+            The PrintDesk application at {{ $labels.instance }}
+            has failed HTTP probes for at least one minute.
+
+      - alert: PrintDeskHighLatency
+        expr: |
+          (
+            probe_duration_seconds{
+              job="printdesk-blackbox",
+              endpoint="application"
+            } > 0.5
+          )
+          and on(job, instance, endpoint)
+          (
+            probe_success{
+              job="printdesk-blackbox",
+              endpoint="application"
+            } == 1
+          )
+        for: 2m
+        labels:
+          severity: warning
+          service: printdesk
+          category: performance
+        annotations:
+          summary: "PrintDesk response time is high"
+          description: >-
+            Successful HTTP probes have exceeded 500 milliseconds
+            for at least two minutes.
+            Current duration: {{ $value }} seconds.
+
+      - alert: PrintDeskProbeMissing
+        expr: |
+          absent_over_time(
+            probe_success{
+              job="printdesk-blackbox",
+              endpoint="application"
+            }[45s]
+          ) == 1
+        labels:
+          severity: critical
+          service: printdesk
+          category: monitoring
+        annotations:
+          summary: "PrintDesk monitoring data is missing"
+          description: >-
+            No application probe samples have been collected
+            during the last 45 seconds.
+            Check Prometheus and Blackbox Exporter connectivity.
