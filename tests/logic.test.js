@@ -182,7 +182,7 @@ test('calculates monochrome printing at INR 2 per page', () => {
   assert.deepEqual(P.calculatePrice(25, 'mono'), {
     mode: 'mono',
     rate: 2,
-    charge: 999
+    charge: 50
   });
 });
 
