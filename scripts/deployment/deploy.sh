@@ -37,7 +37,7 @@ done
   exit 66
 }
 
-[[ "$RELEASE_VERSION" =~ ^1\.[0-9]+\.[0-9]+$ ]] || {
+[[ "$RELEASE_VERSION" =~ ^[12]\.[0-9]+\.[0-9]+$ ]] || {
   echo "Unsupported release version: $RELEASE_VERSION" >&2
   exit 65
 }

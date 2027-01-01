@@ -51,9 +51,10 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          export RELEASE_VERSION="1.0.0"
+          export RELEASE_VERSION="$(python3 -c 'import json; print(json.load(open("site/version.json"))["version"])')"
           export BUILD_TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          mapfile -t files < <(bash scripts/ci/package.sh "$RUNNER_TEMP/printdesk-package")
+          package_output=$(bash scripts/ci/package.sh "$RUNNER_TEMP/printdesk-package")
+          mapfile -t files <<< "$package_output"
           zip_path="${files[0]}"
           checksum_path="${files[1]}"
           echo "release-version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
@@ -88,7 +89,7 @@ jobs:
       id-token: write
 
     env:
-      RELEASE_VERSION: 1.0.0
+      RELEASE_VERSION: ${{ needs.ci-packaging.outputs.release-version }}
     steps:
       - name: Check out deployment scripts
         uses: actions/checkout@v4
@@ -265,7 +266,7 @@ jobs:
             --zip "$zip_path" \
             --checksum "$checksum_path" \
             --document-root /var/www/printdesk \
-            --release-version "1.0.0" \
+            --release-version "__RELEASE_VERSION__" \
             --commit-sha "__COMMIT_SHA__" \
             --build-id "__BUILD_ID__" || rc=$?
 
@@ -283,6 +284,7 @@ jobs:
             -e "s|__MANAGED_IDENTITY_CLIENT_ID__|${AZURE_VM_MANAGED_IDENTITY_CLIENT_ID}|g" \
             -e "s|__RELEASE_BLOB__|${release_blob}|g" \
             -e "s|__CHECKSUM_BLOB__|${checksum_blob}|g" \
+            -e "s|__RELEASE_VERSION__|${RELEASE_VERSION}|g" \
             -e "s|__COMMIT_SHA__|${GITHUB_SHA}|g" \
             -e "s|__BUILD_ID__|${GITHUB_RUN_ID}|g" \
             "${RUNNER_TEMP}/run-printdesk-deploy.sh"

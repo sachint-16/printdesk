@@ -19,7 +19,7 @@ for (const file of ["site/health.json", "site/version.json"]) {
 const health = JSON.parse(fs.readFileSync("site/health.json", "utf8"));
 const version = JSON.parse(fs.readFileSync("site/version.json", "utf8"));
 if (health.status !== "ok") throw new Error("health.json status must be ok");
-if (typeof version.version !== "string" || !/^1\./.test(version.version)) throw new Error("unsupported release version");
+if (typeof version.version !== "string" || !/^[12]\.[0-9]+\.[0-9]+$/.test(version.version)) throw new Error("unsupported release version");
 '
 
 bash scripts/ci/smoke-test.sh
