@@ -32,7 +32,7 @@ printf '<title>old</title>' > "$TMP_DIR/www/printdesk/index.html"
 printf '{"status":"ok"}' > "$TMP_DIR/www/printdesk/health.json"
 printf '{"version":"1.0.0","commit":"old"}' > "$TMP_DIR/www/printdesk/version.json"
 cp -a scripts/deployment "$TMP_DIR/deployment"
-python3 -m http.server "$PORT" --directory "$TMP_DIR/www/printdesk" >"$TMP_DIR/server.log" 2>&1 &
+python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$TMP_DIR/www/printdesk" >"$TMP_DIR/server.log" 2>&1 &
 SERVER_PID=$!
 sleep 0.3
 
@@ -169,7 +169,7 @@ printf '%s  %s\n' "$(sha256sum "$TMP_DIR/badhealth.zip" | awk '{print $1}')" "ba
 BAD_ZIP="$TMP_DIR/badhealth.zip"
 BAD_CHECKSUM="$TMP_DIR/badhealth.zip.sha256"
 
-python3 -m http.server 41875 --directory "$TMP_DIR/www/printdesk" >"$TMP_DIR/rollback-server.log" 2>&1 &
+python3 -m http.server 41875 --bind 127.0.0.1 --directory "$TMP_DIR/www/printdesk" >"$TMP_DIR/rollback-server.log" 2>&1 &
 SERVER_PID=$!
 for _ in $(seq 1 30); do
   if curl --fail --silent --show-error --max-time 2 http://127.0.0.1:41875/health.json >/dev/null; then
@@ -198,14 +198,14 @@ if ! grep -Fq 'status=failed' "$TMP_DIR/www/printdesk-metadata/deployments.log" 
 fi
 
 # Verify manual rollback atomically switches the document-root symlink.
-GITHUB_SHA=$COMMIT_SHA GITHUB_RUN_ID=4244 RELEASE_VERSION=1.0.0 bash scripts/ci/package.sh "$TMP_DIR/package2" >/dev/null
+GITHUB_SHA=$COMMIT_SHA GITHUB_RUN_ID=4244 RELEASE_VERSION=2.0.0 bash scripts/ci/package.sh "$TMP_DIR/package2" >/dev/null
 BAD_ZIP=$(find "$TMP_DIR/package2" -name '*.zip' -print -quit)
 BAD_CHECKSUM="$BAD_ZIP.sha256"
 PRINTDESK_LIVE_BASE_URL="http://127.0.0.1:41875" bash "$TMP_DIR/deployment/deploy.sh" \
   --zip "$BAD_ZIP" \
   --checksum "$BAD_CHECKSUM" \
   --document-root "$TMP_DIR/www/printdesk" \
-  --release-version 1.0.0 \
+  --release-version 2.0.0 \
   --commit-sha "$COMMIT_SHA" \
   --build-id 4244 >/dev/null
 ACTIVE=$(readlink -f "$TMP_DIR/www/printdesk")

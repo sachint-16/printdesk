@@ -16,7 +16,7 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 cd "$REPO_ROOT"
-python3 -m http.server "$PORT" --directory site >"$TMP_LOG" 2>&1 &
+python3 -m http.server "$PORT" --bind 127.0.0.1 --directory site >"$TMP_LOG" 2>&1 &
 SERVER_PID=$!
 
 for _ in $(seq 1 30); do
@@ -36,6 +36,6 @@ for path in index.html styles.css logic.js app.js health.json version.json; do
 done
 
 curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$PORT/health.json" | python3 -m json.tool >/dev/null
-curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$PORT/version.json" | python3 -c 'import json,sys; v=json.load(sys.stdin); assert isinstance(v.get("version"),str); assert v["version"].startswith("1.")'
+curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$PORT/version.json" | python3 -c 'import json,sys; v=json.load(sys.stdin); assert isinstance(v.get("version"),str); assert __import__("re").fullmatch(r"[12]\.[0-9]+\.[0-9]+", v["version"])'
 
 echo "PrintDesk HTTP smoke tests passed on port $PORT"

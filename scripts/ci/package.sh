@@ -6,7 +6,13 @@ OUTPUT_DIR=${1:-$REPO_ROOT/dist}
 COMMIT_SHA=${GITHUB_SHA:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo local)}
 BUILD_ID=${GITHUB_RUN_ID:-local}
 BUILD_TIMESTAMP=${BUILD_TIMESTAMP:-$(date -u +'%Y-%m-%dT%H:%M:%SZ')}
-RELEASE_VERSION=${RELEASE_VERSION:-1.0.0}
+SOURCE_VERSION=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$REPO_ROOT/site/version.json")
+RELEASE_VERSION=${RELEASE_VERSION:-$SOURCE_VERSION}
+
+[[ "$RELEASE_VERSION" =~ ^[12]\.[0-9]+\.[0-9]+$ ]] || {
+  echo "Unsupported release version: $RELEASE_VERSION" >&2
+  exit 1
+}
 
 mkdir -p "$OUTPUT_DIR"
 TMP_DIR=$(mktemp -d)
